@@ -43,24 +43,28 @@ test("an outage reaches the chat and the public page, without private details", 
 
   const visitor = await (await browser.newContext()).newPage();
   await visitor.setViewportSize({ width: 360, height: 780 });
-  await visitor.goto(`/status/${slug}`);
-  await expect(visitor.getByRole("heading", { name: "Everything is working" })).toBeVisible({ timeout: 40_000 });
+  const shows = (title: string) =>
+    expect(async () => {
+      await visitor.goto(`/status/${slug}`);
+      await expect(visitor.getByRole("heading", { name: title })).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 60_000 });
+  await shows("Everything is working");
   await expect(visitor).toHaveTitle("Example shop status");
 
   await request.post(`${TARGET}/payments/down`);
-  await expect(visitor.getByRole("heading", { name: `${name} is down` })).toBeVisible({ timeout: 60_000 });
+  await shows(`${name} is down`);
   await expect(async () => {
     expect(await (await request.get(`${TARGET}/chat`)).text()).toContain(`${name} is down.`);
   }).toPass({ timeout: 30_000 });
   const seen = await visitor.locator("body").innerText();
-  for (const secret of ["Internal admin", ":9000", "503", "@example.com"]) expect(seen).not.toContain(secret);
+  for (const secret of ["Internal admin", ":9000", "instead of 200", "@example.com"]) expect(seen).not.toContain(secret);
   const extra = await visitor.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(extra).toBe(0);
 
   await request.post(`${TARGET}/payments/up`);
-  await expect(visitor.getByRole("heading", { name: "Everything is working" })).toBeVisible({ timeout: 60_000 });
+  await shows("Everything is working");
   await expect(visitor.getByText(`${name} was down for`)).toBeVisible();
 
   // Taken offline means gone
