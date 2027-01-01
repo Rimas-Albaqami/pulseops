@@ -1,0 +1,119 @@
+name: CI and deployment
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency: # two deployments must not overlap
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16-alpine
+        env: # throwaway database that exists only during this job
+          POSTGRES_USER: pulseops
+          POSTGRES_PASSWORD: pulseops
+          POSTGRES_DB: pulseops_test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U pulseops" --health-interval 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip }
+      - run: pip install -r requirements-dev.txt pip-audit
+      - run: ruff check . && ruff format --check .
+      - run: pytest -q
+      - run: pip-audit -r requirements.txt
+
+  system: # the whole system in Docker, including a real outage in a real browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - name: Create throwaway secrets
+        run: |
+          echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> .env
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env
+      - name: Start
+        run: |
+          docker compose up --build -d
+          scripts/smoke_test.sh http://localhost:5173
+      - name: Build and test the frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm audit --omit=dev
+          npm run build
+          npx playwright install --with-deps chromium
+          npm run e2e
+      - name: Production setup
+        run: |
+          docker compose down
+          printf 'IMAGE_OWNER=local\nSITE_ADDRESS=localhost\n' >> .env
+          docker build -t ghcr.io/local/pulseops-backend:latest backend
+          docker build -t ghcr.io/local/pulseops-web:latest --target production frontend
+          docker compose -f docker-compose.prod.yml up -d --pull never || docker compose -f docker-compose.prod.yml logs
+          scripts/smoke_test.sh https://localhost --insecure
+      - name: Logs
+        if: failure()
+        run: |
+          docker compose logs --tail 60
+          docker compose -f docker-compose.prod.yml logs --tail 60
+
+  images:
+    needs: [backend, system]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and publish
+        env:
+          OWNER: ${{ github.repository_owner }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          registry="ghcr.io/${OWNER,,}"
+          echo "$TOKEN" | docker login ghcr.io -u "$OWNER" --password-stdin
+          for tag in latest "$GITHUB_SHA"; do args+=(-t "$registry/pulseops-backend:$tag"); web+=(-t "$registry/pulseops-web:$tag"); done
+          docker build "${args[@]}" backend
+          docker build "${web[@]}" --target production frontend
+          docker push --all-tags "$registry/pulseops-backend"
+          docker push --all-tags "$registry/pulseops-web"
+
+  deploy: # runs only after you set the repository variable DEPLOY to "true" (docs/DEPLOYMENT.md)
+    needs: images
+    if: vars.DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update the server
+        env:
+          HOST: ${{ secrets.ECS_HOST }}
+          SSH_USER: ${{ secrets.ECS_USER }}
+          SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.ECS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          install -m 600 /dev/stdin ~/.ssh/id_deploy <<< "$SSH_KEY"
+          echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          scp -i ~/.ssh/id_deploy docker-compose.prod.yml "$SSH_USER@$HOST:pulseops/"
+          ssh -i ~/.ssh/id_deploy "$SSH_USER@$HOST" "
+            set -e
+            cd pulseops
+            sed -i '/^IMAGE_TAG=/d' .env && echo IMAGE_TAG=$GITHUB_SHA >> .env
+            docker compose -f docker-compose.prod.yml pull --quiet
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans
+            docker image prune -af --filter until=168h"
+      - name: Check that it works
+        run: scripts/smoke_test.sh "https://${{ vars.SITE_ADDRESS }}"

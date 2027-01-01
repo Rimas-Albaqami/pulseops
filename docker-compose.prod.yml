@@ -1,0 +1,77 @@
+# Production. Only ports 80 and 443 are open; the database and API are not reachable from outside.
+# The images are built by GitHub Actions, so the server needs no source code or build tools.
+name: pulseops-prod
+
+x-backend: &backend
+  image: ghcr.io/${IMAGE_OWNER:?set IMAGE_OWNER in .env}/pulseops-backend:${IMAGE_TAG:-latest}
+  restart: unless-stopped
+  logging: &logging
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" } # logs must not fill the disk
+  environment:
+    DATABASE_URL: postgresql+psycopg://pulseops:${POSTGRES_PASSWORD}@db:5432/pulseops
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+    PUBLIC_URL: https://${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    COOKIE_SECURE: "true"
+    FORWARDED_ALLOW_IPS: "*" # only Caddy can reach this container
+    REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-465}
+    SMTP_SECURITY: ${SMTP_SECURITY:-ssl}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SMTP_FROM: ${SMTP_FROM:-PulseOps <alerts@localhost>}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: pulseops
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: pulseops
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pulseops"]
+      interval: 5s
+      retries: 10
+
+  api:
+    <<: *backend
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/v1/health', timeout=4)"]
+      interval: 10s
+      start_period: 40s
+      retries: 6
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    stop_grace_period: 40s # running checks may finish
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    image: ghcr.io/${IMAGE_OWNER}/pulseops-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddydata:/data
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  caddydata:

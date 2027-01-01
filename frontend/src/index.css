@@ -1,0 +1,53 @@
+@import "tailwindcss";
+@import "@fontsource-variable/schibsted-grotesk";
+
+/* Strip-chart paper, petrol ink. Green, amber and red mean service state and nothing else. */
+:root {
+  color-scheme: light dark;
+  --paper: #eff4f3;
+  --sheet: #ffffff;
+  --ink: #10282b;
+  --soft: #4d6466;
+  --line: #ccd9d7;
+  --petrol: #0b5563;
+  --on-petrol: #ffffff;
+  --up: #1c8557;
+  --slow: #b87503;
+  --down: #c8322b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0d1c1f;
+    --sheet: #14282b;
+    --ink: #e4eeec;
+    --soft: #9bb2b1;
+    --line: #2a4245;
+    --petrol: #7cc4d0;
+    --on-petrol: #08272e;
+    --up: #45b383;
+    --slow: #dd9d2c;
+    --down: #f0736b;
+  }
+}
+@theme inline {
+  --color-paper: var(--paper);
+  --color-sheet: var(--sheet);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-petrol: var(--petrol);
+  --color-on-petrol: var(--on-petrol);
+  --color-up: var(--up);
+  --color-slow: var(--slow);
+  --color-down: var(--down);
+  --font-sans: "Schibsted Grotesk Variable", system-ui, sans-serif;
+}
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+:focus-visible {
+  outline: 2px solid var(--petrol);
+  outline-offset: 2px;
+}

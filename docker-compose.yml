@@ -1,0 +1,74 @@
+# Development, with a mail inbox and services you can break. Copy .env.example to .env first.
+x-backend: &backend
+  build: ./backend
+  environment: &backend-env
+    DATABASE_URL: postgresql+psycopg://pulseops:${POSTGRES_PASSWORD}@db:5432/pulseops
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+    PUBLIC_URL: ${PUBLIC_URL:-http://localhost:5173}
+    MIN_INTERVAL_SECONDS: "5"
+    LOGIN_ATTEMPTS_PER_MINUTE: "100"
+    ALLOWED_PRIVATE_HOSTS: '["demo"]' # the demo container below, nothing else
+    SMTP_HOST: mail
+    SMTP_PORT: "1025"
+    SMTP_SECURITY: none
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pulseops
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: pulseops
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pulseops"]
+      interval: 5s
+      retries: 10
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/v1/health', timeout=4)"]
+      interval: 5s
+      start_period: 30s
+      retries: 10
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      api:
+        condition: service_healthy # the API applies database migrations first
+
+  web:
+    build:
+      context: ./frontend
+      target: dev
+    environment:
+      API_PROXY_TARGET: http://api:8000
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      - api
+
+  mail: # catches every email; nothing leaves your machine
+    image: axllent/mailpit:v1.35
+    ports:
+      - "127.0.0.1:8025:8025"
+
+  demo:
+    image: python:3.13-slim
+    command: ["python", "-u", "/target.py"]
+    volumes:
+      - ./demo/target.py:/target.py:ro
+    ports:
+      - "127.0.0.1:9000:9000"
+
+volumes:
+  pgdata:
