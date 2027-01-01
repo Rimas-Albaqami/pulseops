@@ -50,6 +50,7 @@ function Form({ initial, id }: { initial: MonitorInput; id?: string }) {
   const [trial, setTrial] = useState<Check | null>(null);
   const [busy, setBusy] = useState(false);
   const [every, setEvery] = useState(initial.interval_seconds);
+    const [limit, setLimit] = useState(String(initial.timeout_seconds));
   const { data: health } = useLive<Health>("/health", 600);
 
   async function run(action: () => Promise<void>) {
@@ -78,6 +79,10 @@ function Form({ initial, id }: { initial: MonitorInput; id?: string }) {
     const body = { url, method, expected_status, keyword, timeout_seconds, slow_ms };
     run(async () => setTrial(await api<Check>("/monitors/test", "POST", body)));
   };
+  const changeEvery = (seconds: number) => {
+    setEvery(seconds);
+    if (Number(limit) > seconds) setLimit(String(seconds));
+  };
   const allowed = INTERVALS.filter((s) => s >= (health?.min_interval_seconds ?? 30));
   const intervals = [...new Set([...allowed, every])].sort((a, b) => a - b);
 
@@ -86,7 +91,7 @@ function Form({ initial, id }: { initial: MonitorInput; id?: string }) {
       <div className="space-y-4">
         <Field label="Name" name="name" defaultValue={initial.name} required maxLength={100} />
         <Field label="Address" name="url" type="url" defaultValue={initial.url} required maxLength={2000} />
-        <Select label="Check every" name="interval_seconds" value={every} onChange={(e) => setEvery(Number(e.target.value))}>
+        <Select label="Check every" name="interval_seconds" value={every} onChange={(e) => changeEvery(Number(e.target.value))}>
           {intervals.map((s) => (
             <option key={s} value={s}>
               {interval(s)}
@@ -102,7 +107,7 @@ function Form({ initial, id }: { initial: MonitorInput; id?: string }) {
             <option>HEAD</option>
           </Select>
           <Field label="Expected status code" name="expected_status" type="number" min={100} max={599} defaultValue={initial.expected_status} required />
-          <Field label="Give up after (seconds)" name="timeout_seconds" type="number" min={1} max={30} defaultValue={initial.timeout_seconds} required />
+          <Field label="Give up after (seconds)" name="timeout_seconds" type="number" min={1} max={30} value={limit} onChange={(e) => setLimit(e.target.value)} required />
           <Field label="Slow above (milliseconds)" name="slow_ms" type="number" min={50} max={30000} defaultValue={initial.slow_ms ?? ""} hint="Leave empty to ignore speed." />
         </div>
         <Field label="Text the answer must contain" name="keyword" maxLength={200} defaultValue={initial.keyword ?? ""} hint="Optional, GET only. Finds errors that still return status 200." />
