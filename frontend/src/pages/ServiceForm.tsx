@@ -17,7 +17,7 @@ const EMPTY: MonitorInput = {
   failure_threshold: 2,
   email_alerts: true,
 };
-const INTERVALS = [5, 10, 30, 60, 300, 900, 3600];
+const INTERVALS = [5, 10, 30, 60, 300, 600, 900, 3600];
 
 function read(form: HTMLFormElement): MonitorInput {
   const data = new FormData(form);
