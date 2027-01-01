@@ -6,7 +6,7 @@
 |---|---|---|
 | `web` | Serves the app and forwards `/api` | Nobody can look, checks continue |
 | `api` | Accounts, monitors, incidents, statistics | Same |
-| `worker` | Runs checks, opens incidents, sends email | No checks. The API notices and the app warns |
+| `worker` | Runs checks, opens incidents, sends alerts | No checks. The API notices and the app warns |
 | `db` | Everything that must survive a restart | Worker and API wait and continue when it is back |
 
 The API and the worker are the same code and image with different commands.
@@ -35,11 +35,11 @@ stateDiagram-v2
   Healthy --> Slow: N slow checks in a row
   Healthy --> Down: N failed checks in a row
   Slow --> Down: N failed checks in a row
-  Slow --> Healthy: 2 good checks in a row
-  Down --> Healthy: 2 good checks in a row
+  Slow --> Healthy: M good checks in a row
+  Down --> Healthy: M good checks in a row
 ```
 
-N is set per monitor (default 2). The start is the **first** bad check and the end is the **first** good
+N and M are set per monitor (both 2 by default). The start is the **first** bad check and the end is the **first** good
 one, so waiting for confirmation does not change the recorded length.
 
 ## Database
@@ -58,6 +58,8 @@ erDiagram
     string url
     int interval_seconds
     int failure_threshold
+    int recovery_threshold
+    bool on_status_page
     timestamp next_check_at
     int down_streak
   }
@@ -111,5 +113,9 @@ Checks are kept for 90 days. One monitor at 30 seconds makes about 260,000 rows 
 | A separate worker | A thread in the API | Slow pages cannot delay checks | One more process |
 | asyncio for checks | Threads | Checks mostly wait, so one process handles many | Database calls must run in threads |
 | Email outbox | Sending at once | No lost alerts when the mail server is down | In rare crashes an email may arrive twice |
+| Chat messages in the email outbox, with a channel column | A second table | Same retries, same transaction | The table name is narrower than its job |
+| A list of allowed chat hosts | The checks for public addresses | We know who should be called, so the rule can be stricter | Other chat tools need a code change |
+| A separate format for the public page | Hiding fields of the private one | A new private field cannot appear by accident | Some repeated code |
+| Public history kept for one minute | Calculating it for every visit | Many visitors cost one query | A day bar may be a minute old. The state never is |
 | Polling every 5 seconds | WebSockets | Simple, and survives reconnects | Up to 5 seconds of delay |
 | Statistics in SQL | In Python | Only results leave the database | Long windows get slower as data grows |

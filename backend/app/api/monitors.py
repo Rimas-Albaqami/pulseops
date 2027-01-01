@@ -38,19 +38,21 @@ def owned_monitor(
     return monitor
 
 
-def _out(monitor: Monitor, incident: Incident | None) -> dict:
+def state_of(monitor: Monitor, incident: Incident | None) -> str:
     if not monitor.enabled:
-        state = "paused"
-    elif incident:
-        state = incident.kind
-    else:
-        state = "up" if monitor.last_checked_at else "pending"
+        return "paused"
+    if incident:
+        return incident.kind
+    return "up" if monitor.last_checked_at else "pending"
+
+
+def _out(monitor: Monitor, incident: Incident | None) -> dict:
     fields = {name: getattr(monitor, name) for name in MonitorIn.model_fields}
     return {
         **fields,
         "id": monitor.id,
         "enabled": monitor.enabled,
-        "state": state,
+        "state": state_of(monitor, incident),
         "last_checked_at": monitor.last_checked_at,
         "active_incident_id": incident.id if incident else None,
     }

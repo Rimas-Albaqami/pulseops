@@ -6,6 +6,8 @@ from datetime import datetime
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from app.services.chat import service_name
+
 
 class Base(DeclarativeBase):
     pass
@@ -30,7 +32,16 @@ class User(Base):
     token_version: Mapped[int] = mapped_column(default=0, server_default="0")
     # Alerts only go to a confirmed address, so nobody can sign a stranger up for them.
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Slack or Discord address for alerts. It works like a password, so the API never returns it.
+    chat_webhook: Mapped[str | None] = mapped_column(String(500))
+    # The public page lives at /status/<slug>. Without a slug there is no page.
+    status_slug: Mapped[str | None] = mapped_column(String(40), unique=True)
+    status_title: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = _now()
+
+    @property
+    def chat(self) -> str | None:
+        return service_name(self.chat_webhook) if self.chat_webhook else None
 
 
 class RefreshToken(Base):
@@ -69,7 +80,10 @@ class Monitor(Base):
     timeout_seconds: Mapped[int] = mapped_column(default=10)
     slow_ms: Mapped[int | None]
     failure_threshold: Mapped[int] = mapped_column(default=2)
+    recovery_threshold: Mapped[int] = mapped_column(default=2, server_default="2")
     email_alerts: Mapped[bool] = mapped_column(default=True)
+    chat_alerts: Mapped[bool] = mapped_column(default=True, server_default="true")
+    on_status_page: Mapped[bool] = mapped_column(default=False, server_default="false")
     enabled: Mapped[bool] = mapped_column(default=True)
 
     # Live state, written by the worker together with each check.
@@ -133,14 +147,15 @@ class IncidentEvent(Base):
         ForeignKey("incidents.id", ondelete="CASCADE"), index=True
     )
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # opened, escalated, acknowledged, note, resolved, paused, email
+    # opened, escalated, acknowledged, note, resolved, paused, email, chat
     kind: Mapped[str] = mapped_column(String(20))
     text: Mapped[str] = mapped_column(Text, default="")
 
 
 class Email(Base):
     """Outbox. Written in the same transaction as the incident, sent afterwards, so an
-    alert is neither lost when the mail server is down nor sent for a rolled-back change."""
+    alert is neither lost when the mail server is down nor sent for a rolled-back change.
+    Chat messages wait in the same queue, with their own channel."""
 
     __tablename__ = "emails"
     __table_args__ = (
@@ -154,6 +169,7 @@ class Email(Base):
     incident_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("incidents.id", ondelete="CASCADE")
     )
+    channel: Mapped[str] = mapped_column(String(10), default="email", server_default="email")
     subject: Mapped[str] = mapped_column(String(300))
     body: Mapped[str] = mapped_column(Text)
     attempts: Mapped[int] = mapped_column(default=0)

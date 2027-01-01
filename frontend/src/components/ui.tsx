@@ -37,6 +37,23 @@ export function Field({ label, hint, className, ...props }: ComponentProps<"inpu
   );
 }
 
+export function Checkbox({ children, hint, ...props }: ComponentProps<"input"> & { hint?: string }) {
+  const id = useId();
+  return (
+    <div className="space-y-1">
+      <label className="flex items-center gap-2 text-sm font-semibold">
+        <input type="checkbox" className="size-4 shrink-0 accent-petrol" aria-describedby={hint && id} {...props} />
+        <span>{children}</span>
+      </label>
+      {hint && (
+        <p id={id} className="ps-6 text-sm text-soft">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function Select({ label, children, ...props }: ComponentProps<"select"> & { label: string }) {
   const id = useId();
   return (

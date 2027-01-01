@@ -11,6 +11,7 @@ import { Service } from "./pages/Service";
 import { EditService, NewService } from "./pages/ServiceForm";
 import { Services } from "./pages/Services";
 import { SignIn } from "./pages/SignIn";
+import { Status } from "./pages/Status";
 
 /** A convenience only. The real protection is the API checking every request. */
 function RequireAuth() {
@@ -43,6 +44,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/login" element={<SignIn key="login" mode="login" />} />
           <Route path="/register" element={<SignIn key="register" mode="register" />} />
           <Route path="/confirm" element={<ConfirmEmail />} />
+          <Route path="/status/:slug" element={<Status />} />
           <Route element={<RequireAuth />}>
             <Route element={<Layout />}>
               <Route index element={<Services />} />

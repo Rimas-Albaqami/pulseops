@@ -1,5 +1,6 @@
 """Uptime and response times. PostgreSQL does the calculations, next to the data."""
 
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -14,6 +15,7 @@ WINDOWS = {  # window -> (length, step of the chart)
     "30d": (timedelta(days=30), timedelta(hours=8)),
     "90d": (timedelta(days=90), timedelta(days=1)),
 }
+PUBLIC_DAYS = 90
 STRIP = (timedelta(hours=24), timedelta(minutes=30))
 _EPOCH = datetime(2000, 1, 1, tzinfo=UTC)
 
@@ -122,3 +124,42 @@ def stats(db: Session, monitor_id: uuid.UUID, window: str) -> dict:
         "mean_recovery_seconds": round(sum(repairs) / len(repairs)) if repairs else None,
         "series": series(db, [monitor_id], length, step, now)[monitor_id],
     }
+
+
+# Anyone can open a status page, so its heavy query runs at most once a minute per monitor.
+# Only history is kept here. Which monitors are public is asked again for every visit.
+_daily: dict[uuid.UUID, tuple[float, dict]] = {}
+
+
+def daily(db: Session, monitor_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
+    """Checks per day (UTC) and uptime over the last 90 days."""
+    clock = time.monotonic()
+    for key in [k for k, (expires, _) in list(_daily.items()) if expires < clock]:
+        _daily.pop(key, None)
+    result = {i: _daily[i][1] for i in monitor_ids if i in _daily}
+    missing = [i for i in monitor_ids if i not in result]
+    if not missing:
+        return result
+    step = timedelta(days=1)
+    first = _floor(datetime.now(UTC), step) - step * (PUBLIC_DAYS - 1)
+    day = func.date_bin(step, Check.checked_at, _EPOCH).label("day")
+    rows = db.execute(
+        select(
+            Check.monitor_id,
+            day,
+            func.count().label("checks"),
+            func.sum(case((Check.ok, 0), else_=1)).label("failed"),
+        )
+        .where(Check.monitor_id.in_(missing), Check.checked_at >= first)
+        .group_by(Check.monitor_id, day)
+    )
+    found = {(r.monitor_id, r.day.astimezone(UTC)): (r.checks, r.failed) for r in rows}
+    for monitor_id in missing:
+        days = []
+        for i in range(PUBLIC_DAYS):
+            checks, failed = found.get((monitor_id, first + step * i), (0, 0))
+            days.append({"at": first + step * i, "checks": checks, "failed": failed})
+        uptime = _uptime(sum(d["checks"] for d in days), sum(d["failed"] for d in days))
+        result[monitor_id] = {"uptime": uptime, "days": days}
+        _daily[monitor_id] = (clock + 60, result[monitor_id])
+    return result

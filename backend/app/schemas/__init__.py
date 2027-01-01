@@ -1,5 +1,6 @@
 """Request and response shapes (the API contract)."""
 
+import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
@@ -60,6 +61,9 @@ class UserOut(BaseModel):
     email: EmailStr
     full_name: str
     email_verified_at: datetime | None
+    chat: str | None  # "Slack" or "Discord". The address itself is secret.
+    status_slug: str | None
+    status_title: str | None
     created_at: datetime
 
 
@@ -67,6 +71,22 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+
+
+class ChatIn(BaseModel):
+    url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class StatusPageIn(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    slug: Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True)]
+
+    @field_validator("slug")
+    @classmethod
+    def _check_slug(cls, value: str) -> str:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,38}[a-z0-9]", value):
+            raise ValueError("Use 3 to 40 English letters, numbers and dashes")
+        return value
 
 
 # --- monitors ------------------------------------------------------------------------
@@ -106,7 +126,10 @@ class MonitorIn(Target):
     name: Name
     interval_seconds: Annotated[int, Field(ge=1, le=86_400)] = 60
     failure_threshold: Annotated[int, Field(ge=1, le=10)] = 2
+    recovery_threshold: Annotated[int, Field(ge=1, le=10)] = 2
     email_alerts: bool = True
+    chat_alerts: bool = True
+    on_status_page: bool = False
 
 
 class EnabledUpdate(BaseModel):
@@ -204,3 +227,36 @@ class IncidentDetail(IncidentOut):
 
 class NoteIn(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+# --- public status page ---------------------------------------------------------------
+# Visible to everyone. Adding a field here publishes it, so there is no address, no cause,
+# no ID and no email below.
+
+
+class Day(BaseModel):
+    at: datetime
+    checks: int
+    failed: int
+
+
+class PublicService(BaseModel):
+    name: str
+    state: State
+    uptime: float | None
+    days: list[Day]
+
+
+class PublicIncident(BaseModel):
+    service: str
+    kind: Literal["down", "slow"]
+    being_handled: bool
+    started_at: datetime
+    resolved_at: datetime | None
+
+
+class PublicStatus(BaseModel):
+    title: str
+    checking: bool  # false when the worker has stopped, so the states may be out of date
+    services: list[PublicService]
+    incidents: list[PublicIncident]

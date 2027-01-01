@@ -1,4 +1,4 @@
-"""Sends what is waiting in the outbox. Failed emails are tried again, later each time."""
+"""Sends what is waiting in the outbox. Failed messages are tried again, later each time."""
 
 import logging
 import smtplib
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models import Email, Incident, User
+from app.services import chat
 from app.services.incidents import add_event
 
 logger = logging.getLogger("pulseops")
@@ -33,40 +34,55 @@ def _connect() -> smtplib.SMTP:
     return server
 
 
+def _send_email(item: Email, user: User) -> str:
+    message = EmailMessage()
+    message["From"] = get_settings().smtp_from
+    message["To"] = user.email
+    message["Subject"] = " ".join(item.subject.split())  # a name may not add mail headers
+    message.set_content(item.body)
+    with _connect() as server:
+        server.send_message(message)
+    return f"Emailed {user.email}: {item.subject}"
+
+
+def _send_chat(item: Email, user: User) -> str:
+    if not user.chat_webhook:  # disconnected after this was written
+        raise chat.ChatError(final=True)
+    chat.send(user.chat_webhook, item.body)
+    return f"Sent to {user.chat}: {item.subject}"
+
+
 def send_next(db: Session) -> bool:
-    """Sends one email. Returns False when nothing is due."""
-    if not get_settings().smtp_host:
-        return False
-    email = db.scalar(
+    """Sends one message. Returns False when nothing is due."""
+    channels = ["chat", "email"] if get_settings().smtp_host else ["chat"]
+    item = db.scalar(
         select(Email)
-        .where(Email.sent_at.is_(None), Email.next_attempt_at <= datetime.now(UTC))
+        .where(
+            Email.sent_at.is_(None),
+            Email.next_attempt_at <= datetime.now(UTC),
+            Email.channel.in_(channels),
+        )
         .order_by(Email.id)
         .limit(1)
         .with_for_update(skip_locked=True)
     )
-    if email is None:
+    if item is None:
         return False
-    user = db.get(User, email.user_id)
-    message = EmailMessage()
-    message["From"] = get_settings().smtp_from
-    message["To"] = user.email
-    message["Subject"] = " ".join(email.subject.split())  # a name may not add mail headers
-    message.set_content(email.body)
-    email.attempts += 1
+    user = db.get(User, item.user_id)
+    item.attempts += 1
+    done = None
     try:
-        with _connect() as server:
-            server.send_message(message)
-    except (OSError, smtplib.SMTPException) as error:
-        logger.warning("email_failed: %s", type(error).__name__)
-        wait = timedelta(seconds=30 * 4 ** (email.attempts - 1))  # 30 s, 2 min, 8 min...
-        give_up = email.attempts >= MAX_ATTEMPTS
-        email.next_attempt_at = None if give_up else datetime.now(UTC) + wait
-        if give_up and email.incident_id:
-            add_event(db, db.get(Incident, email.incident_id), "email", "Email could not be sent")
+        done = (_send_chat if item.channel == "chat" else _send_email)(item, user)
+    except (OSError, smtplib.SMTPException, chat.ChatError) as error:
+        logger.warning("%s_failed: %s", item.channel, type(error).__name__)
+        wait = timedelta(seconds=30 * 4 ** (item.attempts - 1))  # 30 s, 2 min, 8 min...
+        give_up = item.attempts >= MAX_ATTEMPTS or getattr(error, "final", False)
+        item.next_attempt_at = None if give_up else datetime.now(UTC) + wait
+        if give_up:
+            done = f"{'Chat message' if item.channel == 'chat' else 'Email'} could not be sent"
     else:
-        email.sent_at = datetime.now(UTC)
-        if email.incident_id:
-            incident = db.get(Incident, email.incident_id)
-            add_event(db, incident, "email", f"Emailed {user.email}: {email.subject}")
+        item.sent_at = datetime.now(UTC)
+    if done and item.incident_id:
+        add_event(db, db.get(Incident, item.incident_id), item.channel, done)
     db.commit()
     return True

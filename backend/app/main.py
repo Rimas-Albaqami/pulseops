@@ -1,18 +1,17 @@
 import logging
 import time
 import uuid
-from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.api import auth, incidents, monitors
+from app.api import auth, incidents, monitors, settings, status
+from app.api.deps import worker_running
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import get_db
-from app.models import Heartbeat
 
 configure_logging()
 logger = logging.getLogger("pulseops")
@@ -68,17 +67,15 @@ async def validation_error(_: Request, exc: RequestValidationError):
 @app.get("/api/v1/health", tags=["system"])
 def health(db: Session = Depends(get_db)):
     """Answers only if the database works, and says whether checks are running."""
-    beat = db.get(Heartbeat, "worker")
-    fresh = beat is not None and datetime.now(UTC) - beat.at < timedelta(seconds=45)
-    settings = get_settings()
+    config = get_settings()
     return {
         "status": "ok",
-        "worker": "ok" if fresh else "stopped",
-        "email": bool(settings.smtp_host),
-        "registration_open": settings.registration_open,
-        "min_interval_seconds": settings.min_interval_seconds,
+        "worker": "ok" if worker_running(db) else "stopped",
+        "email": bool(config.smtp_host),
+        "registration_open": config.registration_open,
+        "min_interval_seconds": config.min_interval_seconds,
     }
 
 
-for module in (auth, monitors, incidents):
+for module in (auth, settings, monitors, incidents, status):
     app.include_router(module.router, prefix="/api/v1")

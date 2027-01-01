@@ -84,12 +84,101 @@ function AlertEmail({ user }: { user: User }) {
   );
 }
 
+function ChatAlerts({ user }: { user: User }) {
+  const { setUser } = useAuth();
+  const [error, setError] = useState<string | null>(null);
+  if (user.chat)
+    return (
+      <section className="space-y-3 border-t border-line pt-6">
+        <h2 className="text-lg font-bold">Slack or Discord</h2>
+        <p role="status">
+          <strong>{user.chat} is connected.</strong> A first message was delivered.
+        </p>
+        {error && <Alert>{error}</Alert>}
+        <Button
+          quiet
+          onClick={() => api<User>("/users/me/chat", "DELETE").then(setUser, (e) => setError(messageOf(e)))}
+        >
+          Disconnect
+        </Button>
+      </section>
+    );
+  return (
+    <Form
+      title="Slack or Discord"
+      action="Connect"
+      done=""
+      onSave={async (data) => setUser(await api<User>("/users/me/chat", "PUT", data))}
+    >
+      <Field
+        label="Webhook address"
+        name="url"
+        type="url"
+        required
+        maxLength={500}
+        autoComplete="off"
+        hint="In Slack: an app with Incoming Webhooks. In Discord: channel settings, Integrations, Webhooks. Treat the address like a password."
+      />
+    </Form>
+  );
+}
+
+function StatusPage({ user }: { user: User }) {
+  const { setUser } = useAuth();
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="space-y-4">
+      <Form
+        title="Public status page"
+        action={user.status_slug ? "Save page" : "Create page"}
+        done="Saved."
+        onSave={async (data) => setUser(await api<User>("/users/me/status-page", "PUT", data))}
+      >
+        <p className="text-sm text-soft">
+          Your customers open it without an account. It shows only services you marked with “Show on my
+          public status page”.
+        </p>
+        <Field label="Page title" name="title" defaultValue={user.status_title ?? ""} required maxLength={100} />
+        <Field
+          label="Page address"
+          name="slug"
+          defaultValue={user.status_slug ?? ""}
+          required
+          minLength={3}
+          maxLength={40}
+          autoCapitalize="none"
+          hint={`${location.host}/status/ followed by this. English letters, numbers and dashes.`}
+          className="break-all"
+        />
+      </Form>
+      {user.status_slug && (
+        <div className="flex flex-wrap items-center gap-4">
+          <Link to={`/status/${user.status_slug}`} className="text-sm font-semibold text-petrol underline">
+            Open the page
+          </Link>
+          <Button
+            quiet
+            onClick={() =>
+              api<User>("/users/me/status-page", "DELETE").then(setUser, (e) => setError(messageOf(e)))
+            }
+          >
+            Take it offline
+          </Button>
+        </div>
+      )}
+      {error && <Alert>{error}</Alert>}
+    </div>
+  );
+}
+
 export function Account() {
   const { user, setUser, startSession } = useAuth();
   return (
     <div className="max-w-md space-y-8">
       <Title>Account</Title>
       <AlertEmail user={user!} />
+      <ChatAlerts user={user!} />
+      <StatusPage key={user!.status_slug} user={user!} />
       <Form
         title="Name"
         action="Save name"

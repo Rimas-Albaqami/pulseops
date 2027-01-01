@@ -1,5 +1,6 @@
 """Tests run against a real PostgreSQL database, built by the real migrations."""
 
+import json
 import os
 import threading
 import time
@@ -29,10 +30,13 @@ from sqlalchemy import text, update  # noqa: E402
 
 from alembic import command  # noqa: E402
 from app.api.monitors import test_limiter as check_limiter  # noqa: E402
+from app.api.settings import chat_limiter  # noqa: E402
+from app.api.status import visitor_limiter  # noqa: E402
 from app.core.rate_limit import auth_limiter  # noqa: E402
 from app.db.session import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
+from app.services import analytics  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -49,8 +53,9 @@ def migrated_database():
 def clean_state():
     with engine.begin() as connection:
         connection.execute(text("TRUNCATE users, heartbeats CASCADE"))
-    auth_limiter.reset()
-    check_limiter.reset()
+    for limiter in (auth_limiter, check_limiter, chat_limiter, visitor_limiter):
+        limiter.reset()
+    analytics._daily.clear()
 
 
 @pytest.fixture
@@ -85,11 +90,13 @@ class Service:
 
     status, delay, body, location = 200, 0.0, b"all good", None
     requests = 0
+    received = None
 
 
 @pytest.fixture
 def service():
     state = Service()
+    state.received = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -104,6 +111,11 @@ def service():
                 self.wfile.write(state.body)
 
         do_HEAD = do_GET
+
+        def do_POST(self):
+            size = int(self.headers["Content-Length"])
+            state.received.append(json.loads(self.rfile.read(size)))
+            self.do_GET()
 
         def log_message(self, *args):
             pass

@@ -78,6 +78,17 @@ def test_one_good_check_does_not_close_an_incident(db, monitor):
     assert incident.resolved_at is None and subjects(db) == ["Shop is down"]
 
 
+def test_recovery_can_need_more_or_fewer_good_checks(db, monitor):
+    monitor.recovery_threshold = 1
+    feed(db, monitor, "xxo")
+    assert incidents(db)[0].resolved_at == START + timedelta(minutes=2)
+    monitor.recovery_threshold = 4
+    feed(db, monitor, "xxooo")
+    assert incidents(db)[1].resolved_at is None
+    feed(db, monitor, "o")
+    assert incidents(db)[1].resolved_at is not None
+
+
 def test_slow_service_then_outage_is_one_incident(db, monitor):
     feed(db, monitor, "ssssxxoo")
     (incident,) = incidents(db)
