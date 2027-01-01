@@ -1,9 +1,10 @@
 """The incident state machine. Called with every check, inside the same transaction.
 
-    healthy --(N bad checks in a row)--> incident --(2 good checks in a row)--> healthy
+    healthy --(N bad checks in a row)--> incident --(M good checks in a row)--> healthy
 
 Waiting for several checks avoids an alert for every lost packet. The incident still
 starts at the FIRST bad check, so the recorded outage is not shorter than the real one.
+N and M are settings of each monitor.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -14,8 +15,6 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.models import Check, Email, Incident, IncidentEvent, Monitor, User
 from app.services.checker import Result, describe
-
-RECOVERY_CHECKS = 2
 
 
 def active_incident(db: Session, monitor: Monitor) -> Incident | None:
@@ -76,7 +75,7 @@ def record(db: Session, monitor: Monitor, result: Result) -> None:
             db.flush()
             add_event(db, incident, "opened", cause, at)
             _alert(db, monitor, incident, "is down" if kind == "down" else "is slow")
-    elif monitor.good_streak >= RECOVERY_CHECKS:
+    elif monitor.good_streak >= monitor.recovery_threshold:
         incident.resolved_at = monitor.good_since
         add_event(db, incident, "resolved", "The service is healthy again", at)
         _alert(db, monitor, incident, "has recovered")
@@ -97,8 +96,11 @@ def pause(db: Session, monitor: Monitor) -> None:
 
 def _alert(db: Session, monitor: Monitor, incident: Incident, what: str) -> None:
     user = db.get(User, monitor.owner_id)
-    if not monitor.email_alerts or user.email_verified_at is None:
-        return
+    channels = []
+    if monitor.email_alerts and user.email_verified_at:
+        channels.append("email")
+    if monitor.chat_alerts and user.chat_webhook:
+        channels.append("chat")
 
     def moment(value: datetime) -> str:
         return f"{value.astimezone(UTC):%d %b %Y, %H:%M:%S} UTC"
@@ -109,14 +111,16 @@ def _alert(db: Session, monitor: Monitor, incident: Incident, what: str) -> None
         lines.append(f"Recovered: {moment(incident.resolved_at)}")
         lines.append(f"Duration: {duration(incident.resolved_at - incident.started_at)}")
     lines += ["", f"Details: {get_settings().public_url}/incidents/{incident.id}"]
-    db.add(
-        Email(
-            user_id=user.id,
-            incident_id=incident.id,
-            subject=f"{monitor.name} {what}",
-            body="\n".join(lines),
+    for channel in channels:
+        db.add(
+            Email(
+                user_id=user.id,
+                incident_id=incident.id,
+                channel=channel,
+                subject=f"{monitor.name} {what}",
+                body="\n".join(lines),
+            )
         )
-    )
 
 
 def duration(value: timedelta) -> str:

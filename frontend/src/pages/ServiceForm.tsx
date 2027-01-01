@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Alert, Button, Field, Loading, Notice, Select, Title } from "@/components/ui";
+import { useAuth } from "@/auth/AuthContext";
+import { Alert, Button, Checkbox, Field, Loading, Notice, Select, Title } from "@/components/ui";
 import { api, messageOf, type Check, type Health, type Monitor, type MonitorInput } from "@/lib/api";
 import { interval, ms, outcome } from "@/lib/format";
 import { useLive } from "@/lib/useLive";
@@ -15,7 +16,10 @@ const EMPTY: MonitorInput = {
   timeout_seconds: 10,
   slow_ms: null,
   failure_threshold: 2,
+  recovery_threshold: 2,
   email_alerts: true,
+  chat_alerts: true,
+  on_status_page: false,
 };
 const INTERVALS = [5, 10, 30, 60, 300, 600, 900, 3600];
 
@@ -32,12 +36,16 @@ function read(form: HTMLFormElement): MonitorInput {
     timeout_seconds: Number(text("timeout_seconds")),
     slow_ms: text("slow_ms") ? Number(text("slow_ms")) : null,
     failure_threshold: Number(text("failure_threshold")),
+    recovery_threshold: Number(text("recovery_threshold")),
     email_alerts: data.has("email_alerts"),
+    chat_alerts: data.has("chat_alerts"),
+    on_status_page: data.has("on_status_page"),
   };
 }
 
 function Form({ initial, id }: { initial: MonitorInput; id?: string }) {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [trial, setTrial] = useState<Check | null>(null);
   const [busy, setBusy] = useState(false);
@@ -103,11 +111,30 @@ function Form({ initial, id }: { initial: MonitorInput; id?: string }) {
         <legend className="float-start mb-4 w-full text-lg font-bold">When to alert</legend>
         <div className="clear-both grid gap-4 sm:grid-cols-2">
           <Field label="Failed checks in a row" name="failure_threshold" type="number" min={1} max={10} defaultValue={initial.failure_threshold} required hint="Higher means fewer false alarms, but later alerts." />
+          <Field label="Good checks to recover" name="recovery_threshold" type="number" min={1} max={10} defaultValue={initial.recovery_threshold} required hint="Higher avoids closing too early when a service comes and goes." />
         </div>
-        <label className="flex items-center gap-2 text-sm font-semibold">
-          <input type="checkbox" name="email_alerts" className="size-4 accent-petrol" defaultChecked={initial.email_alerts} />
+        <Checkbox name="email_alerts" defaultChecked={initial.email_alerts}>
           Email me when it fails and when it recovers
-        </label>
+        </Checkbox>
+        <Checkbox
+          name="chat_alerts"
+          defaultChecked={initial.chat_alerts}
+          hint={user?.chat ? undefined : "Starts after you connect Slack or Discord under Account."}
+        >
+          Send the same to {user?.chat ?? "Slack or Discord"}
+        </Checkbox>
+      </fieldset>
+      <fieldset className="space-y-4 border-t border-line pt-6">
+        <legend className="float-start mb-4 w-full text-lg font-bold">Who can see it</legend>
+        <div className="clear-both">
+          <Checkbox
+            name="on_status_page"
+            defaultChecked={initial.on_status_page}
+            hint={`Everyone with the link sees the name, state and uptime, never the address.${user?.status_slug ? "" : " Create the page under Account."}`}
+          >
+            Show on my public status page
+          </Checkbox>
+        </div>
       </fieldset>
       {error && <Alert>{error}</Alert>}
       {trial && (

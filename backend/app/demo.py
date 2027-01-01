@@ -41,6 +41,7 @@ def main(email: str, host: str = "demo") -> None:
                 keyword="database: ok",
                 interval_seconds=30,
                 slow_ms=1000,
+                on_status_page=True,
             )
             db.add(monitor)
             db.flush()

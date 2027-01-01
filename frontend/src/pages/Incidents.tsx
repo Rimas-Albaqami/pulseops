@@ -60,6 +60,7 @@ const EVENT: Record<string, string> = {
   resolved: "Recovered",
   paused: "Monitoring paused",
   email: "Email",
+  chat: "Chat message",
 };
 
 export function IncidentPage() {

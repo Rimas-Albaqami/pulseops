@@ -74,16 +74,41 @@ Alibaba Cloud قد يكشف مفاتيح الخادم! لذلك نرفض كل ا
 
 ---
 
+## الجلسة 4: الإضافات الثلاث
+
+**1) عدد فحوصات التعافي** (`incidents.py`)
+خدمة "تشتغل وتطفي" كل دقيقة تفتح حادثة وتقفلها مرات كثيرة. إذا رفعنا عدد الفحوصات السليمة المطلوبة، ننتظر حتى
+نتأكد أنها رجعت فعلًا. كل خدمة لها رقمها.
+
+**2) Slack وDiscord** (`chat.py`)
+الـ **webhook** رابط سري: كل ما نرسله إليه يظهر في القناة. من يملك الرابط يقدر يكتب فيها، لذلك نعامله مثل كلمة
+المرور ولا نرجعه في الـ API أبدًا. والرسائل تنتظر في نفس الـ outbox مع الإيميلات.
+
+**3) صفحة الحالة العامة** (`status.py`)
+الصفحة الوحيدة التي تفتح دون تسجيل دخول. القاعدة: **كل شيء مخفي إلا ما اخترنا إظهاره**. لا رابط الخدمة، ولا سبب
+العطل، ولا الملاحظات، ولا الإيميل.
+
+**أسئلة:**
+1. في الفحوصات نرفض العناوين الخاصة ونسمح بالباقي. لماذا في الـ webhook نسمح بـ Slack وDiscord فقط؟
+2. لماذا لا نعرض سبب العطل للزوار؟
+3. لماذا نحفظ تاريخ الـ 90 يومًا دقيقة واحدة بدل حسابه لكل زائر؟
+
+<details><summary>الحل</summary>
+
+1. في الفحوصات لا نعرف مسبقًا أي موقع سيراقبه المستخدم. في الـ webhook نعرف الوجهات الصحيحة، فالقائمة المحددة
+   أقوى من قائمة الممنوعات.
+2. جملة مثل "Status 503 instead of 200" أو ملاحظة عن قاعدة البيانات تساعد المهاجم ولا تفيد العميل.
+3. وقت العطل يدخل زوار كثيرون معًا. استعلام ثقيل لكل زائر قد يوقف نظام المراقبة نفسه.
+</details>
+
+---
+
 ## مهامك
 
-هذه ميزات ناقصة **عمدًا**. من تنفذها تصير ميزتها.
-
-1. **سهلة:** أضيفي فترة 10 دقائق إلى قائمة "Check every"، وتأكدي أن النص يظهر صحيحًا.
-2. **متوسطة:** اجعلي عدد الفحوصات اللازمة للتعافي (`RECOVERY_CHECKS`) قابلًا للتعديل لكل خدمة، مع migration واختبار.
-3. **متوسطة:** أضيفي تنبيهات Slack أو Discord عبر webhook. استخدمي نفس فكرة الـ outbox، وانتبهي لـ SSRF!
-4. **تحدي:** صفحة حالة عامة (status page) يشوفها الزوار دون تسجيل دخول. ما المعلومات التي يجب ألا تظهر فيها؟
-
-المهمة 4 أقوى إضافة للسيرة وللـ Live Demo.
+1. ~~فترة 10 دقائق~~ تمت.
+2. **سهلة:** إذا اختار المستخدم فترة فحص أقصر من مدة الانتظار، تنزل مدة الانتظار تلقائيًا (`ServiceForm.tsx`).
+3. **متوسطة:** استعادة كلمة المرور بالإيميل. انظري كيف يعمل رابط تأكيد الإيميل.
+4. **متوسطة:** إعلان صيانة مجدولة يظهر في صفحة الحالة.
 
 ## أسئلة مقابلة
 
@@ -103,6 +128,10 @@ one transaction. I would change it at thousands of checks per second.
 workers, then partitioning the checks table by month, then hourly summaries.
 
 **Most serious security risk?** SSRF, because users choose what the server connects to.
+
+**What must a public status page not show?** Addresses, error causes, internal notes and IDs. It has its own
+response format, so a new private field cannot appear there by accident, and a test searches the answer for
+private text.
 
 **Who monitors the monitor?** The worker writes a heartbeat and the API reports if it stops. A full
 server failure needs a check from outside.

@@ -5,6 +5,9 @@ export interface User {
   email: string;
   full_name: string;
   email_verified_at: string | null;
+  chat: string | null;
+  status_slug: string | null;
+  status_title: string | null;
 }
 export interface Session {
   access_token: string;
@@ -21,7 +24,10 @@ export interface MonitorInput {
   timeout_seconds: number;
   slow_ms: number | null;
   failure_threshold: number;
+  recovery_threshold: number;
   email_alerts: boolean;
+  chat_alerts: boolean;
+  on_status_page: boolean;
 }
 export interface Monitor extends MonitorInput {
   id: string;
@@ -78,6 +84,23 @@ export interface Incident {
 export interface IncidentDetail extends Incident {
   events: { at: string; kind: string; text: string }[];
 }
+export interface Day {
+  at: string;
+  checks: number;
+  failed: number;
+}
+export interface PublicStatus {
+  title: string;
+  checking: boolean;
+  services: { name: string; state: State; uptime: number | null; days: Day[] }[];
+  incidents: {
+    service: string;
+    kind: "down" | "slow";
+    being_handled: boolean;
+    started_at: string;
+    resolved_at: string | null;
+  }[];
+}
 export interface Health {
   worker: "ok" | "stopped";
   email: boolean;
@@ -91,6 +114,10 @@ const MESSAGES: Record<string, string> = {
   too_many_monitors: "You have reached the limit of services. Delete one first.",
   already_resolved: "This incident is already resolved.",
   link_invalid: "This link is not valid or has expired. Ask for a new one under Account.",
+  chat_address_invalid: "Use a webhook address from Slack or Discord.",
+  chat_failed: "No message could be delivered to this address. Copy it again and retry.",
+  status_address_taken: "This address is already used. Choose another one.",
+  "Status page not found": "There is no status page at this address.",
   registration_closed: "New accounts are closed on this server.",
   "Email already registered": "This email already has an account. Sign in instead.",
   "Invalid email or password": "The email or password is wrong.",

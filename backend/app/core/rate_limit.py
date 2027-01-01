@@ -16,6 +16,10 @@ class RateLimiter:
 
     def check(self, key: str, limit: int, window_seconds: int = 60) -> None:
         now = time.monotonic()
+        if len(self._hits) > 10_000:  # many different visitors must not fill the memory
+            old = [k for k, times in self._hits.items() if not times or now - times[-1] > 3600]
+            for k in old:
+                del self._hits[k]
         hits = self._hits[key]
         while hits and now - hits[0] > window_seconds:
             hits.popleft()

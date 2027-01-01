@@ -1,6 +1,7 @@
 """Shared FastAPI dependencies."""
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core import security
 from app.db.session import get_db
-from app.models import User
+from app.models import Heartbeat, User
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -32,3 +33,8 @@ def get_current_user(
     if user is None or user.token_version != payload["ver"]:
         raise error
     return user
+
+
+def worker_running(db: Session) -> bool:
+    beat = db.get(Heartbeat, "worker")
+    return beat is not None and datetime.now(UTC) - beat.at < timedelta(seconds=45)
